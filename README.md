@@ -1,16 +1,19 @@
-# USB Doctor
+# Shreyas Solutions USB Doctor
 
-USB Doctor is a shared Kivy app for Windows, macOS, Linux, Android, and iOS. On desktop systems it detects USB drives, reports the size the device advertises, checks file systems, offers file-system repair, and can erase/rebuild a drive as one exFAT volume.
+USB Doctor is a Shreyas Solutions app for Windows, macOS, Linux, Android, and iOS. Its desktop interface helps people identify a USB drive, check its file system, repair common file-system issues, and rebuild a drive as one exFAT volume.
 
 ## Run on Windows, macOS, or Linux
 
-Install Python 3 and Kivy, then run `python usbdoctor.py` (Windows) or `python3 usbdoctor.py` (macOS/Linux). Install the packages with:
+Install Python 3 and Kivy. Open Terminal in the unzipped project folder. If Terminal opens somewhere else, type `cd `, drag the project folder into the Terminal window, and press Return. Then run:
 
 ```sh
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r requirements.txt
+python usbdoctor.py
 ```
 
-Windows can use `Start_USB_Doctor.bat`; macOS/Linux can use `run_usbdoctor.sh`.
+On Windows, install Python 3 and Kivy with `python -m pip install -r requirements.txt`, then open `Start_USB_Doctor.bat`.
 
 ## Build for mobile
 
@@ -30,3 +33,7 @@ Keep the USB drive connected during operations and back up readable files first.
 ## Platform commands
 
 Desktop checks use `diskutil` on macOS, `lsblk`/`fsck` on Linux, and PowerShell/CHKDSK on Windows. Linux layout rebuild also needs `parted`, `partprobe`, and `mkfs.exfat` installed.
+
+## License
+
+USB Doctor is available under the MIT License. See [LICENSE](LICENSE).
