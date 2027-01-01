@@ -1,6 +1,6 @@
 # Shreyas Solutions USB Doctor
 
-USB Doctor is a Shreyas Solutions app for Windows, macOS, Linux, Android, and iOS. Its desktop interface helps people identify a USB drive, check its file system, repair common file-system issues, and rebuild a drive as one exFAT volume.
+USB Doctor is a Shreyas Solutions app for Windows, macOS, Linux, Android, and iOS. It opens with the supplied Shreyas Industries logo and a short loading screen, then shows a restrained macOS-inspired drive utility interface. Its desktop tools identify a USB drive, check its file system, repair common file-system issues, and rebuild a drive as one exFAT volume.
 
 ## Run on Windows, macOS, or Linux
 
