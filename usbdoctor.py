@@ -2,9 +2,12 @@
 """USB Doctor's shared Kivy interface and desktop platform adapters."""
 
 import json
+import hashlib
 import os
 import platform
+import shutil
 import subprocess
+import tempfile
 import threading
 
 from kivy.app import App
@@ -54,22 +57,36 @@ def list_devices():
             if not name:
                 continue
             info = loads(subprocess.run(["/usr/sbin/diskutil", "info", "-plist", f"/dev/{name}"], capture_output=True, check=True).stdout)
-            devices.append({"id": name, "name": info.get("MediaName", name), "size": info.get("TotalSize", d.get("Size", 0)), "parts": [p.get("DeviceIdentifier") for p in d.get("Partitions", [])]})
+            parts = [p.get("DeviceIdentifier") for p in d.get("Partitions", []) if p.get("DeviceIdentifier")]
+            mounts = []
+            for part in parts:
+                pinfo = loads(subprocess.run(["/usr/sbin/diskutil", "info", "-plist", f"/dev/{part}"], capture_output=True, check=True).stdout)
+                if pinfo.get("MountPoint"):
+                    mounts.append(pinfo["MountPoint"])
+            devices.append({"id": name, "name": info.get("MediaName", name), "size": info.get("TotalSize", d.get("Size", 0)), "parts": parts, "mounts": mounts})
         return devices
     if SYSTEM == "Linux":
         tree = json.loads(run(["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,TRAN,RM,FSTYPE,MOUNTPOINTS,MODEL"]))
         found = []
         for d in tree.get("blockdevices", []):
             if d.get("type") == "disk" and (d.get("tran") == "usb" or d.get("rm")):
-                found.append({"id": "/dev/" + d["name"], "name": (d.get("model") or "USB drive").strip(), "size": d.get("size", 0), "parts": ["/dev/" + p["name"] for p in d.get("children", [])], "tree": d})
+                parts = d.get("children", [])
+                mounts = [point for part in parts for point in (part.get("mountpoints") or []) if point]
+                found.append({"id": "/dev/" + d["name"], "name": (d.get("model") or "USB drive").strip(), "size": d.get("size", 0), "parts": ["/dev/" + p["name"] for p in parts], "mounts": mounts, "tree": d})
         return found
     if SYSTEM == "Windows":
-        script = "Get-Disk | Where-Object {$_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem} | Select-Object Number,FriendlyName,Size,OperationalStatus | ConvertTo-Json -Compress"
+        script = "Get-Disk | Where-Object {$_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem} | ForEach-Object { $volumes = @(Get-Partition -DiskNumber $_.Number | Get-Volume | Where-Object DriveLetter | ForEach-Object { [PSCustomObject]@{MountPoint=($_.DriveLetter + ':\\')} }); [PSCustomObject]@{Number=$_.Number; FriendlyName=$_.FriendlyName; Size=$_.Size; OperationalStatus=$_.OperationalStatus; Volumes=$volumes} } | ConvertTo-Json -Compress"
         raw = powershell(script)
         data = json.loads(raw) if raw else []
         if isinstance(data, dict):
             data = [data]
-        return [{"id": str(d["Number"]), "name": d.get("FriendlyName") or "USB drive", "size": d.get("Size", 0), "parts": [], "status": d.get("OperationalStatus")} for d in data]
+        devices = []
+        for d in data:
+            volumes = d.get("Volumes") or []
+            if isinstance(volumes, dict):
+                volumes = [volumes]
+            devices.append({"id": str(d["Number"]), "name": d.get("FriendlyName") or "USB drive", "size": d.get("Size", 0), "parts": [], "mounts": [v.get("MountPoint") for v in volumes if v.get("MountPoint")], "status": d.get("OperationalStatus")})
+        return devices
     # Android and iOS intentionally do not enumerate raw disks: the OS sandbox does not allow it.
     return []
 
@@ -134,6 +151,82 @@ def rebuild_device(device):
         finally:
             os.unlink(path)
     raise RuntimeError("Rebuilding USB drive layouts is not available on this platform.")
+
+
+def test_real_capacity(device, expected_bytes=None, progress=None):
+    """Write and read back nearly all free space on a mostly empty mounted volume."""
+    mounts = device.get("mounts") or []
+    if not mounts:
+        raise RuntimeError("Mount the USB volume first. A capacity test needs a writable volume.")
+    mount = mounts[0]
+    usage = shutil.disk_usage(mount)
+    safety_limit = 128 * 1024 * 1024
+    if usage.used > safety_limit:
+        raise RuntimeError(
+            f"Safety stop: this volume already uses {size_text(usage.used)}. Back up your files and test an empty drive; a counterfeit controller can overwrite existing data."
+        )
+    reserve = max(safety_limit, int(usage.total * 0.01))
+    total = max(0, usage.free - reserve)
+    if total < 64 * 1024 * 1024:
+        raise RuntimeError("Not enough free space for a meaningful capacity test.")
+
+    if progress:
+        progress(f"Writing {size_text(total)} of test data to {mount}…")
+    test_dir = tempfile.mkdtemp(prefix=".usbdoctor-capacity-", dir=mount)
+    segment_size = 1024 * 1024 * 1024  # Stay below FAT32's per-file size limit.
+    block_size = 4 * 1024 * 1024
+    seed = os.urandom(32)
+    written_hashes = []
+    paths = []
+    try:
+        remaining = total
+        index = 0
+        while remaining:
+            path = os.path.join(test_dir, f"probe-{index:03d}.bin")
+            segment = min(segment_size, remaining)
+            digest = hashlib.sha256()
+            with open(path, "wb") as target:
+                offset = 0
+                while offset < segment:
+                    token = hashlib.sha256(seed + index.to_bytes(4, "big") + offset.to_bytes(8, "big")).digest()
+                    block = (token * ((block_size + len(token) - 1) // len(token)))[:block_size]
+                    chunk = block[:min(block_size, segment - offset)]
+                    target.write(chunk)
+                    digest.update(chunk)
+                    offset += len(chunk)
+                target.flush()
+                os.fsync(target.fileno())
+            paths.append(path)
+            written_hashes.append(digest.digest())
+            remaining -= segment
+            index += 1
+            if progress:
+                progress(f"Wrote {size_text(total - remaining)} of {size_text(total)}…")
+
+        for index, (path, expected) in enumerate(zip(paths, written_hashes)):
+            digest = hashlib.sha256()
+            with open(path, "rb") as source:
+                while True:
+                    chunk = source.read(block_size)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+            if digest.digest() != expected:
+                raise RuntimeError("Read-back data did not match. The drive may be counterfeit or failing; stop using it for important files.")
+            if progress:
+                progress(f"Verified segment {index + 1} of {len(paths)}…")
+        result = f"Capacity test passed. Wrote and read back {size_text(total)} successfully. Temporary test data was removed."
+        if expected_bytes:
+            difference = (device["size"] - expected_bytes) / expected_bytes
+            if difference > 0.12:
+                result += f"\nReported capacity is more than 12% above the label size ({size_text(expected_bytes)}). The write/read test passed for the reported free space, but this mismatch deserves caution."
+            elif difference < -0.12:
+                result += f"\nReported capacity is more than 12% below the label size ({size_text(expected_bytes)}). The drive may have a partition or controller issue."
+            else:
+                result += f"\nReported capacity is close to the label size ({size_text(expected_bytes)})."
+        return result
+    finally:
+        shutil.rmtree(test_dir, ignore_errors=True)
 
 
 def color(value):
@@ -326,22 +419,43 @@ class USBDoctorApp(App):
         heading.add_widget(text_label("First Aid and file-system tools", size=12, tone="#6E6E73"))
         content.add_widget(heading)
 
-        overview = Surface(orientation="vertical", size_hint_y=None, height=dp(112), padding=(dp(16), dp(13)), spacing=dp(5))
+        overview = Surface(orientation="vertical", size_hint_y=None, height=dp(151), padding=(dp(16), dp(11)), spacing=dp(4))
         overview.add_widget(text_label("Selected device", size=11, tone="#6E6E73"))
         self.drive_title = text_label("No USB drive selected", size=17, tone="#1D1D1F", bold=True)
         overview.add_widget(self.drive_title)
         self.info = text_label("Choose a device from the sidebar.", size=11, tone="#6E6E73")
         overview.add_widget(self.info)
+        expected_row = BoxLayout(size_hint_y=None, height=dp(32), spacing=dp(8))
+        expected_label = text_label("Capacity on label", size=11, tone="#6E6E73")
+        expected_label.size_hint_x = None
+        expected_label.width = dp(116)
+        expected_row.add_widget(expected_label)
+        self.expected = Spinner(
+            text="Not specified",
+            values=("Not specified", "4 GB", "8 GB", "16 GB", "32 GB", "64 GB", "128 GB", "256 GB"),
+            size_hint=(None, None),
+            width=dp(150),
+            height=dp(30),
+            background_normal="",
+            background_color=color("#F0F0F2"),
+            color=color("#1D1D1F"),
+            font_size=sp(11),
+        )
+        self.expected.bind(text=lambda *_: self.update_capacity_estimate())
+        expected_row.add_widget(self.expected)
+        overview.add_widget(expected_row)
         content.add_widget(overview)
 
         health = Surface(orientation="vertical", size_hint_y=None, height=dp(154), padding=(dp(16), dp(13)), spacing=dp(8))
         health.add_widget(text_label("First Aid", size=16, tone="#1D1D1F", bold=True))
-        health.add_widget(text_label("Check the partition map and file system, or ask the operating system to repair issues.", size=12, tone="#6E6E73"))
+        health.add_widget(text_label("Check and repair file-system issues, or verify that the drive can really store its reported capacity.", size=12, tone="#6E6E73"))
         health_buttons = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(8))
         self.check = action_button("Check drive", lambda *_: self.perform("check"), "primary")
         self.repair = action_button("Repair file system", lambda *_: self.perform("repair"), "quiet")
+        self.capacity = action_button("Test real capacity…", lambda *_: self.confirm_capacity_test(), "quiet")
         health_buttons.add_widget(self.check)
         health_buttons.add_widget(self.repair)
+        health_buttons.add_widget(self.capacity)
         health.add_widget(health_buttons)
         content.add_widget(health)
 
@@ -379,8 +493,9 @@ class USBDoctorApp(App):
         content.add_widget(text_label("Capacity verification requires a full write/read test and may overwrite data.", size=10, tone="#8E8E93"))
 
         if mobile:
-            self.scan.disabled = self.check.disabled = self.repair.disabled = self.erase.disabled = True
+            self.scan.disabled = self.check.disabled = self.repair.disabled = self.capacity.disabled = self.erase.disabled = True
             self.spinner.disabled = True
+            self.expected.disabled = True
         return root
 
     def platform_short(self):
@@ -431,25 +546,96 @@ class USBDoctorApp(App):
         d = self.selected()
         if d:
             self.drive_title.text = d["name"]
-            self.info.text = f"Device {d['id']}    •    {size_text(d['size'])}"
             self.sidebar_note.text = f"Selected · {size_text(d['size'])}"
+            self.update_capacity_estimate()
+
+    def expected_capacity_bytes(self):
+        value = self.expected.text
+        if value == "Not specified":
+            return None
+        try:
+            return int(value.split()[0]) * 1_000_000_000
+        except (ValueError, IndexError):
+            return None
+
+    def update_capacity_estimate(self):
+        d = self.selected()
+        if not d:
+            return
+        expected = self.expected_capacity_bytes()
+        summary = f"Device {d['id']}    •    Reports {size_text(d['size'])}"
+        if expected:
+            difference = (d["size"] - expected) / expected
+            if difference > 0.12:
+                summary += f"    •    Above {size_text(expected)} label"
+            elif difference < -0.12:
+                summary += f"    •    Below {size_text(expected)} label"
+            else:
+                summary += "    •    Close to label size"
+        self.info.text = summary
 
     def perform(self, action):
         d = self.selected()
         if not d:
             self.log.text = "Choose an external drive first."
             return
+        expected_capacity = self.expected_capacity_bytes() if action == "capacity" else None
         self.log.text = f"Running {action} on {d['id']}… Keep the drive connected.\n"
         self.status.text = f"{action.title()} in progress"
         def worker():
             try:
-                output = check_device(d) if action == "check" else repair_device(d)
+                if action == "check":
+                    output = check_device(d)
+                elif action == "repair":
+                    output = repair_device(d)
+                else:
+                    def report(message):
+                        Clock.schedule_once(lambda *_: setattr(self.log, "text", message))
+                        Clock.schedule_once(lambda *_: setattr(self.status, "text", "Testing capacity"))
+                    output = test_real_capacity(d, expected_capacity, report)
                 result = f"{action.title()} finished.\n\n{output}"
             except Exception as e:
                 result = f"Operation stopped:\n{e}\n\nCheck permissions and make sure the drive remains connected."
             Clock.schedule_once(lambda *_: setattr(self.log, "text", result))
             Clock.schedule_once(lambda *_: setattr(self.status, "text", "Operation complete" if "finished." in result else "Action needed"))
         threading.Thread(target=worker, daemon=True).start()
+
+    def confirm_capacity_test(self):
+        d = self.selected()
+        if not d:
+            self.log.text = "Choose an external drive first."
+            return
+        from kivy.uix.popup import Popup
+        from kivy.uix.boxlayout import BoxLayout
+        from kivy.uix.label import Label
+        from kivy.uix.button import Button
+        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(9))
+        expected = self.expected_capacity_bytes()
+        label_note = f" The drive label says {size_text(expected)}." if expected else ""
+        box.add_widget(Label(
+            text=f"This writes and reads almost all free space on {d['id']} ({size_text(d['size'])}).{label_note} It can take a long time. On a counterfeit drive, the test may damage existing files. Back up the drive first.",
+            halign="left",
+            valign="middle",
+        ))
+        field = TextInput(hint_text=f"Type {d['id']} to confirm", multiline=False, size_hint_y=None, height=dp(38))
+        box.add_widget(field)
+        buttons = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(8))
+        popup = Popup(title="Run full capacity test?", content=box, size_hint=(0.9, 0.46), auto_dismiss=True)
+        cancel = Button(text="Cancel")
+        go = Button(text="Test capacity", background_normal="", background_color=color("#007AFF"), color=color("#FFFFFF"))
+        buttons.add_widget(cancel)
+        buttons.add_widget(go)
+        box.add_widget(buttons)
+        cancel.bind(on_release=popup.dismiss)
+        def start_test(*_):
+            if field.text != d["id"]:
+                self.log.text = "Canceled: device identifier did not match."
+                popup.dismiss()
+                return
+            popup.dismiss()
+            self.perform("capacity")
+        go.bind(on_release=start_test)
+        popup.open()
 
     def confirm_erase(self):
         d = self.selected()
