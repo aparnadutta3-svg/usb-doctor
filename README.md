@@ -1,6 +1,6 @@
 # Shreyas Solutions USB Doctor
 
-USB Doctor is a Shreyas Solutions app for Windows, macOS, Linux, Android, and iOS. It opens with the supplied Shreyas Industries logo and a short loading screen, then shows a restrained macOS-inspired drive utility interface. Its desktop tools identify a USB drive, check its file system, repair common file-system issues, and rebuild a drive as one exFAT volume.
+USB Doctor is a Shreyas Solutions app for Windows, macOS, Linux, Android, and iOS. It opens with the supplied Shreyas Industries logo and a short loading screen, then shows a restrained macOS-inspired drive utility interface. Alongside operating-system file-system repair, USB Doctor adds a write/read capacity test to check whether the drive can store the space it reports.
 
 ## Run on Windows, macOS, or Linux
 
@@ -26,9 +26,10 @@ Mobile builds need platform signing and packaging on the corresponding toolchain
 
 - **Check** runs the operating system's file-system checks.
 - **Repair** asks the operating system to repair each volume. Linux volumes must be unmounted. Administrator/root permissions may be required.
+- **Test real capacity** lets you compare the reported size with the size printed on the drive, then writes and reads back nearly all free space on the selected mounted volume and removes temporary test data. It runs only when the volume has less than 128 MiB in use. The test can take a long time; counterfeit drives may overwrite existing data when they run past their real capacity, so back up files first.
 - **Erase and rebuild layout** destroys all data on the chosen device and creates one exFAT volume. Confirm by typing the exact device identifier. Administrator/root permissions may be required.
 
-Keep the USB drive connected during operations and back up readable files first. If a drive shows less space than expected, a broken partition layout may hide space and rebuilding can restore it. Software cannot fix a counterfeit or physically failing drive. Verifying actual capacity requires writing and reading the whole device, which may erase data; USB Doctor does not run that test.
+Keep the USB drive connected during operations and back up readable files first. If a drive shows less space than expected, a broken partition layout may hide space and rebuilding can restore it. Software cannot fix a counterfeit or physically failing drive. A passing capacity test confirms the tested free space could be written and read back at that time; it is not a guarantee against future failure.
 
 ## Platform commands
 
