@@ -10,11 +10,13 @@ import threading
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, RoundedRectangle
+from kivy.graphics import Color, Rectangle, RoundedRectangle
 from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
+from kivy.uix.image import Image
 from kivy.uix.label import Label
+from kivy.uix.progressbar import ProgressBar
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
@@ -155,6 +157,14 @@ class Surface(BoxLayout):
         self._shape.size = self.size
 
 
+def paint_background(widget, fill):
+    with widget.canvas.before:
+        Color(*color(fill))
+        shape = Rectangle(pos=widget.pos, size=widget.size)
+    widget.bind(pos=lambda instance, *_: setattr(shape, "pos", instance.pos))
+    widget.bind(size=lambda instance, *_: setattr(shape, "size", instance.size))
+
+
 def text_label(text, size=14, tone="#17243A", bold=False, italic=False, halign="left"):
     label = Label(
         text=text,
@@ -171,21 +181,21 @@ def text_label(text, size=14, tone="#17243A", bold=False, italic=False, halign="
 
 def action_button(title, callback, kind="primary"):
     styles = {
-        "primary": ("#173B68", "#102D50", "#FFFFFF"),
-        "quiet": ("#E8EEF5", "#DCE5EF", "#20354E"),
-        "danger": ("#FFF0EE", "#FBE4E0", "#A23931"),
+        "primary": ("#007AFF", "#0065D1", "#FFFFFF"),
+        "quiet": ("#E9E9EB", "#D9D9DC", "#1D1D1F"),
+        "danger": ("#FFF3F2", "#FBE5E2", "#B42318"),
     }
     normal, down, foreground = styles[kind]
     button = Button(
         text=title,
         size_hint_y=None,
-        height=dp(46),
+        height=dp(32),
         background_normal="",
         background_down="",
         background_color=color(normal),
         color=color(foreground),
-        font_size=sp(14),
-        bold=True,
+        font_size=sp(13),
+        bold=False,
     )
     button.bind(on_release=callback)
     button._pressed_color = color(down)
@@ -195,139 +205,182 @@ def action_button(title, callback, kind="primary"):
 
 
 class USBDoctorApp(App):
-    title = "USB Doctor | Shreyas Solutions"
+    title = "Shreyas Industries | USB Doctor"
 
     def build(self):
         self.devices = []
-        Window.clearcolor = color("#F3F6FA")
+        Window.clearcolor = color("#F5F5F7")
         if SYSTEM not in ("Android", "iOS"):
-            Window.size = (1080, 820)
+            Window.size = (960, 680)
 
-        root = BoxLayout(orientation="vertical", spacing=0)
-        header = Surface(
-            orientation="horizontal",
-            size_hint_y=None,
-            height=dp(82),
-            padding=(dp(28), dp(12), dp(28), dp(12)),
-            spacing=dp(14),
-            fill="#FFFFFF",
+        splash = BoxLayout(orientation="vertical", padding=dp(24))
+        paint_background(splash, "#FFFFFF")
+        center = BoxLayout(orientation="vertical", spacing=dp(12), size_hint=(1, None), height=dp(210), padding=(dp(50), 0))
+        center.add_widget(Label())
+        logo = Image(
+            source=os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "shreyas-industries-logo.jpg"),
+            size_hint=(1, None),
+            height=dp(68),
+            allow_stretch=True,
+            keep_ratio=True,
         )
+        center.add_widget(logo)
+        center.add_widget(text_label("USB Doctor", size=24, tone="#1D1D1F", bold=True, halign="center"))
+        center.add_widget(text_label("Preparing your drive utility…", size=13, tone="#6E6E73", halign="center"))
+        self.splash_progress = ProgressBar(max=100, value=4, size_hint_y=None, height=dp(4))
+        center.add_widget(self.splash_progress)
+        center.add_widget(Label())
+        anchor = BoxLayout(orientation="vertical")
+        anchor.add_widget(Label())
+        anchor.add_widget(center)
+        anchor.add_widget(Label())
+        splash.add_widget(anchor)
+        splash.add_widget(text_label("SHREYAS INDUSTRIES  •  USB DRIVE CARE", size=9, tone="#8E8E93", bold=True, halign="center"))
+        self._splash_task = Clock.schedule_interval(self._advance_splash, 0.12)
+        Clock.schedule_once(self._finish_splash, 1.8)
+        return splash
 
-        monogram = Surface(fill="#173B68", orientation="vertical", size_hint=(None, None), size=(dp(48), dp(48)), padding=0)
-        monogram.add_widget(text_label("SS", size=16, tone="#FFFFFF", bold=True, halign="center"))
-        header.add_widget(monogram)
-        brand = BoxLayout(orientation="vertical", spacing=dp(1))
-        brand.add_widget(text_label("SHREYAS SOLUTIONS", size=16, tone="#10243E", bold=True, italic=True))
-        brand.add_widget(text_label("USB DOCTOR  /  DEVICE CARE", size=9, tone="#718198", bold=True))
-        header.add_widget(brand)
-        header.add_widget(Label())
-        self.status = text_label("●  READY", size=10, tone="#257A69", bold=True, halign="right")
+    def _advance_splash(self, _dt):
+        if self.splash_progress.value < 94:
+            self.splash_progress.value += 6
+
+    def _finish_splash(self, _dt):
+        if self._splash_task:
+            self._splash_task.cancel()
+        self.root.clear_widgets()
+        self.root.add_widget(self.build_main())
+
+    def build_main(self):
+        mobile = SYSTEM in ("Android", "iOS")
+        root = BoxLayout(orientation="vertical", spacing=0)
+        paint_background(root, "#F5F5F7")
+
+        toolbar = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(64), padding=(dp(16), dp(7)), spacing=dp(15))
+        paint_background(toolbar, "#FFFFFF")
+        logo = Image(
+            source=os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "shreyas-industries-logo.jpg"),
+            size_hint=(None, None),
+            size=(dp(236), dp(48)),
+            allow_stretch=True,
+            keep_ratio=True,
+        )
+        toolbar.add_widget(logo)
+        toolbar.add_widget(text_label("USB Doctor", size=17, tone="#1D1D1F", bold=True))
+        toolbar.add_widget(Label())
+        self.status = text_label("Ready", size=11, tone="#6E6E73", halign="right")
         self.status.size_hint_x = None
-        self.status.width = dp(120)
-        header.add_widget(self.status)
-        root.add_widget(header)
+        self.status.width = dp(130)
+        toolbar.add_widget(self.status)
+        root.add_widget(toolbar)
 
-        scroll = ScrollView(do_scroll_x=False, bar_width=dp(5))
-        content = BoxLayout(orientation="vertical", padding=(dp(30), dp(24), dp(30), dp(28)), spacing=dp(16), size_hint_y=None)
-        content.bind(minimum_height=content.setter("height"))
-        scroll.add_widget(content)
-        root.add_widget(scroll)
-
-        intro = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(78), spacing=dp(4))
-        intro.add_widget(text_label("USB drive diagnostics", size=27, tone="#10243E", bold=True))
-        intro.add_widget(text_label("Check drive health, repair file-system issues, and restore a clean layout.", size=13, tone="#627188"))
-        content.add_widget(intro)
-
-        drive_card = Surface(orientation="vertical", size_hint_y=None, height=dp(188), padding=(dp(20), dp(16)), spacing=dp(10))
-        drive_card.add_widget(text_label("CONNECTED DRIVE", size=10, tone="#718198", bold=True))
-        selector_row = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(10))
+        body = BoxLayout(orientation="vertical" if mobile else "horizontal", spacing=0)
+        sidebar = Surface(
+            fill="#F0F0F2",
+            orientation="vertical",
+            padding=(dp(15), dp(16)),
+            spacing=dp(9),
+            size_hint=(1, None) if mobile else (None, 1),
+            height=dp(142) if mobile else 0,
+            width=0 if mobile else dp(232),
+        )
+        side_heading = text_label("External Drives", size=13, tone="#4B4B50", bold=True)
+        side_heading.size_hint_y = None
+        side_heading.height = dp(24)
+        sidebar.add_widget(side_heading)
         self.spinner = Spinner(
-            text="Choose an external USB drive",
+            text="Choose a USB drive",
             values=(),
             size_hint=(1, None),
-            height=dp(46),
+            height=dp(34),
             background_normal="",
-            background_color=color("#F2F5F9"),
-            color=color("#20354E"),
-            font_size=sp(13),
+            background_color=color("#FFFFFF"),
+            color=color("#1D1D1F"),
+            font_size=sp(12),
         )
         self.spinner.bind(text=self.select_device)
-        selector_row.add_widget(self.spinner)
-        self.scan = action_button("Refresh drives", lambda *_: self.refresh(), "quiet")
-        self.scan.size_hint_x = None
-        self.scan.width = dp(150)
-        selector_row.add_widget(self.scan)
-        drive_card.add_widget(selector_row)
-        self.info = text_label("Connect a USB drive, then choose Refresh drives.", size=12, tone="#627188")
-        self.info.size_hint_y = None
-        self.info.height = dp(26)
-        drive_card.add_widget(self.info)
-        content.add_widget(drive_card)
+        sidebar.add_widget(self.spinner)
+        self.scan = action_button("Refresh", lambda *_: self.refresh(), "quiet")
+        self.scan.size_hint_y = None
+        self.scan.height = dp(32)
+        sidebar.add_widget(self.scan)
+        self.sidebar_note = text_label("Connect a drive, then refresh the list.", size=10, tone="#6E6E73")
+        self.sidebar_note.size_hint_y = None
+        self.sidebar_note.height = dp(36)
+        sidebar.add_widget(self.sidebar_note)
+        if mobile:
+            sidebar.height = dp(150)
+        else:
+            sidebar.add_widget(Label())
+            sidebar.add_widget(text_label(self.platform_short(), size=10, tone="#8E8E93"))
+        body.add_widget(sidebar)
 
-        content.add_widget(text_label("DIAGNOSTICS & REPAIR", size=10, tone="#718198", bold=True, ))
-        actions = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(136), spacing=dp(14))
-        check_card = Surface(orientation="vertical", padding=(dp(17), dp(14)), spacing=dp(8))
-        check_card.add_widget(text_label("Health check", size=16, tone="#142943", bold=True))
-        check_card.add_widget(text_label("Run a read-only check of the drive and its file system.", size=12, tone="#67768B"))
-        self.check = action_button("Run health check", lambda *_: self.perform("check"), "primary")
-        check_card.add_widget(self.check)
-        repair_card = Surface(orientation="vertical", padding=(dp(17), dp(14)), spacing=dp(8))
-        repair_card.add_widget(text_label("File-system repair", size=16, tone="#142943", bold=True))
-        repair_card.add_widget(text_label("Ask the operating system to repair detected file-system issues.", size=12, tone="#67768B"))
-        self.repair = action_button("Repair selected drive", lambda *_: self.perform("repair"), "quiet")
-        repair_card.add_widget(self.repair)
-        actions.add_widget(check_card)
-        actions.add_widget(repair_card)
-        content.add_widget(actions)
+        detail_scroll = ScrollView(do_scroll_x=False, bar_width=dp(4))
+        content = BoxLayout(orientation="vertical", padding=(dp(25), dp(22), dp(25), dp(22)), spacing=dp(13), size_hint_y=None)
+        content.bind(minimum_height=content.setter("height"))
+        detail_scroll.add_widget(content)
+        body.add_widget(detail_scroll)
+        root.add_widget(body)
 
-        erase_card = Surface(fill="#FFF9F7", orientation="horizontal", size_hint_y=None, height=dp(108), padding=(dp(18), dp(14)), spacing=dp(16))
-        erase_copy = BoxLayout(orientation="vertical", spacing=dp(5))
-        erase_copy.add_widget(text_label("Rebuild drive layout", size=15, tone="#552C29", bold=True))
-        erase_copy.add_widget(text_label("Creates one exFAT volume. This permanently erases every file on the selected drive.", size=12, tone="#7D5C58"))
-        erase_card.add_widget(erase_copy)
-        self.erase = action_button("Erase & rebuild", lambda *_: self.confirm_erase(), "danger")
+        heading = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(68), spacing=dp(1))
+        heading.add_widget(text_label("Drive details", size=23, tone="#1D1D1F", bold=True))
+        heading.add_widget(text_label("First Aid and file-system tools", size=12, tone="#6E6E73"))
+        content.add_widget(heading)
+
+        overview = Surface(orientation="vertical", size_hint_y=None, height=dp(112), padding=(dp(16), dp(13)), spacing=dp(5))
+        overview.add_widget(text_label("Selected device", size=11, tone="#6E6E73"))
+        self.drive_title = text_label("No USB drive selected", size=17, tone="#1D1D1F", bold=True)
+        overview.add_widget(self.drive_title)
+        self.info = text_label("Choose a device from the sidebar.", size=11, tone="#6E6E73")
+        overview.add_widget(self.info)
+        content.add_widget(overview)
+
+        health = Surface(orientation="vertical", size_hint_y=None, height=dp(154), padding=(dp(16), dp(13)), spacing=dp(8))
+        health.add_widget(text_label("First Aid", size=16, tone="#1D1D1F", bold=True))
+        health.add_widget(text_label("Check the partition map and file system, or ask the operating system to repair issues.", size=12, tone="#6E6E73"))
+        health_buttons = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(8))
+        self.check = action_button("Check drive", lambda *_: self.perform("check"), "primary")
+        self.repair = action_button("Repair file system", lambda *_: self.perform("repair"), "quiet")
+        health_buttons.add_widget(self.check)
+        health_buttons.add_widget(self.repair)
+        health.add_widget(health_buttons)
+        content.add_widget(health)
+
+        erase_card = Surface(fill="#FFFFFF", orientation="vertical", size_hint_y=None, height=dp(114), padding=(dp(16), dp(12)), spacing=dp(7))
+        erase_card.add_widget(text_label("Erase and rebuild", size=15, tone="#1D1D1F", bold=True))
+        erase_card.add_widget(text_label("Creates one exFAT volume and deletes all files on the selected drive.", size=11, tone="#6E6E73"))
+        self.erase = action_button("Erase drive…", lambda *_: self.confirm_erase(), "danger")
         self.erase.size_hint_x = None
-        self.erase.width = dp(168)
+        self.erase.width = dp(132)
         erase_card.add_widget(self.erase)
         content.add_widget(erase_card)
 
-        notice = Surface(fill="#EDF4FA", orientation="horizontal", size_hint_y=None, height=dp(64), padding=(dp(16), dp(10)))
-        notice.add_widget(text_label("Capacity note: a suspicious reported size needs a full write/read test. That test can overwrite data; this app does not run it automatically.", size=11, tone="#405A73"))
-        content.add_widget(notice)
+        if mobile:
+            note = Surface(fill="#FFF8E7", orientation="vertical", size_hint_y=None, height=dp(120), padding=(dp(14), dp(10)), spacing=dp(6))
+            note.add_widget(text_label("Mobile storage access", size=12, tone="#59451A", bold=True))
+            note.add_widget(text_label(self.platform_message(), size=11, tone="#6E5B2F"))
+            content.add_widget(note)
 
-        log_card = Surface(orientation="vertical", size_hint_y=None, height=dp(190), padding=(dp(18), dp(14)), spacing=dp(8))
-        log_card.add_widget(text_label("ACTIVITY", size=10, tone="#718198", bold=True))
+        activity = Surface(orientation="vertical", size_hint_y=None, height=dp(156), padding=(dp(14), dp(10)), spacing=dp(6))
+        activity.add_widget(text_label("Activity", size=12, tone="#1D1D1F", bold=True))
         self.log = TextInput(
-            text="USB Doctor is ready. Choose a drive to begin.",
+            text="USB Doctor is ready.",
             readonly=True,
             multiline=True,
             background_normal="",
             background_active="",
-            background_color=color("#F7F9FC"),
-            foreground_color=color("#34445A"),
-            cursor_color=color("#173B68"),
+            background_color=color("#F7F7F8"),
+            foreground_color=color("#3A3A3C"),
+            cursor_color=color("#007AFF"),
             font_size=sp(11),
-            padding=(dp(10), dp(9)),
+            padding=(dp(9), dp(8)),
         )
-        log_card.add_widget(self.log)
-        content.add_widget(log_card)
+        activity.add_widget(self.log)
+        content.add_widget(activity)
+        content.add_widget(text_label("Capacity verification requires a full write/read test and may overwrite data.", size=10, tone="#8E8E93"))
 
-        footer = BoxLayout(size_hint_y=None, height=dp(28))
-        footer.add_widget(text_label("SHREYAS SOLUTIONS   •   USB DOCTOR", size=9, tone="#8491A3", bold=True))
-        footer.add_widget(text_label(self.platform_short(), size=9, tone="#8491A3", halign="right"))
-        content.add_widget(footer)
-
-        self.platform_label = text_label(self.platform_message(), size=11, tone="#405A73")
-        self.platform_label.size_hint_y = None
-        self.platform_label.height = dp(56)
-        if SYSTEM in ("Android", "iOS"):
-            notice.orientation = "vertical"
-            notice.height = dp(124)
-            notice.add_widget(self.platform_label)
+        if mobile:
             self.scan.disabled = self.check.disabled = self.repair.disabled = self.erase.disabled = True
             self.spinner.disabled = True
-        else:
-            self.status.text = "●  DESKTOP READY"
         return root
 
     def platform_short(self):
@@ -354,28 +407,32 @@ class USBDoctorApp(App):
 
     def refresh(self):
         try:
-            self.status.text = "●  SCANNING"
+            self.status.text = "Scanning drives"
             self.devices = list_devices()
             labels = [f"{i} | {d['name']} | {size_text(d['size'])}" for i, d in enumerate(self.devices)]
             self.spinner.values = labels
             if labels:
                 self.spinner.text = labels[0]
                 self.log.text = f"Found {len(labels)} external drive(s).\n"
-                self.status.text = f"●  {len(labels)} DRIVE(S) FOUND"
+                self.status.text = f"{len(labels)} drive(s) found"
                 self.select_device(self.spinner, labels[0])
             else:
                 self.spinner.text = "No external USB drive found"
-                self.info.text = "Connect a drive and press Find drives."
+                self.info.text = "Connect a drive and choose Refresh."
+                self.drive_title.text = "No USB drive selected"
+                self.sidebar_note.text = "Connect a drive, then refresh the list."
                 self.log.text = "No external physical drives found."
-                self.status.text = "●  NO DRIVE FOUND"
+                self.status.text = "No drive found"
         except Exception as e:
             self.log.text = f"Could not scan drives:\n{e}"
-            self.status.text = "●  CHECK CONNECTION"
+            self.status.text = "Check connection"
 
     def select_device(self, _spinner, _text):
         d = self.selected()
         if d:
-            self.info.text = f"Device: {d['id']}    Reported size: {size_text(d['size'])}"
+            self.drive_title.text = d["name"]
+            self.info.text = f"Device {d['id']}    •    {size_text(d['size'])}"
+            self.sidebar_note.text = f"Selected · {size_text(d['size'])}"
 
     def perform(self, action):
         d = self.selected()
@@ -383,7 +440,7 @@ class USBDoctorApp(App):
             self.log.text = "Choose an external drive first."
             return
         self.log.text = f"Running {action} on {d['id']}… Keep the drive connected.\n"
-        self.status.text = f"●  {action.upper()} IN PROGRESS"
+        self.status.text = f"{action.title()} in progress"
         def worker():
             try:
                 output = check_device(d) if action == "check" else repair_device(d)
@@ -391,7 +448,7 @@ class USBDoctorApp(App):
             except Exception as e:
                 result = f"Operation stopped:\n{e}\n\nCheck permissions and make sure the drive remains connected."
             Clock.schedule_once(lambda *_: setattr(self.log, "text", result))
-            Clock.schedule_once(lambda *_: setattr(self.status, "text", "●  OPERATION COMPLETE" if "finished." in result else "●  ACTION NEEDED"))
+            Clock.schedule_once(lambda *_: setattr(self.status, "text", "Operation complete" if "finished." in result else "Action needed"))
         threading.Thread(target=worker, daemon=True).start()
 
     def confirm_erase(self):
@@ -420,12 +477,12 @@ class USBDoctorApp(App):
                 return
             popup.dismiss()
             self.log.text = f"Erasing {d['id']}… Keep it connected.\n"
-            self.status.text = "●  REBUILD IN PROGRESS"
+            self.status.text = "Rebuilding drive"
             def worker():
                 try: result = rebuild_device(d)
                 except Exception as e: result = f"Operation stopped:\n{e}"
                 Clock.schedule_once(lambda *_: setattr(self.log, "text", result))
-                Clock.schedule_once(lambda *_: setattr(self.status, "text", "●  DRIVE REBUILT" if "Operation stopped" not in result else "●  ACTION NEEDED"))
+                Clock.schedule_once(lambda *_: setattr(self.status, "text", "Drive rebuilt" if "Operation stopped" not in result else "Action needed"))
             threading.Thread(target=worker, daemon=True).start()
         go.bind(on_release=erase)
         popup.open()
